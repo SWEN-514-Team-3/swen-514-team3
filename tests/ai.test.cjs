@@ -71,3 +71,18 @@ test('meeting search filters locally by title or date and clear restores all row
  s.context.clearSearch();assert.equal(s.get('meetingsBody').children.length,2);assert.equal(s.calls.length,0);
  s.context.clearLists();s.context.searchHistory();assert.equal(s.get('meetingsBody').children.length,0);
 });
+
+test('full-history search renders all categories without raw JSON',async()=>{
+ const s=setup();s.get('historyQuery').value='test';
+ s.context.requestAPI=async()=>({meetings:[{id:'m',title:'Test'}],decisions:[{meeting_id:'m',description:'Decision',meeting:'Test'}],action_items:[{meeting_id:'m',description:'Task',meeting:'Test'}]});
+ await s.context.searchAllHistory({preventDefault(){}});assert.equal(s.get('historyResults').children.length,3);
+ assert.match(s.get('historyStatus').textContent,/3 result/);
+ s.context.requestAPI=async()=>({meetings:[],decisions:[],action_items:[]});
+ await s.context.searchAllHistory({preventDefault(){}});assert.match(s.get('historyStatus').textContent,/No matching/);
+});
+test('manual action can be created without generating AI',async()=>{
+ const s=setup();s.get('manualDescription').value='Test login';s.get('manualAssignee').value='alice@example.com';s.get('manualDue').value='2026-12-10';s.get('manualConfirmed').checked=true;
+ s.context.loadTasks=async()=>{};let reset=false;
+ await s.context.createManualAction({preventDefault(){},target:{reset(){reset=true;}}});
+ assert.equal(s.calls[0].path,'/action-items');assert.equal(s.calls[0].body.description,'Test login');assert.equal(reset,true);assert.equal(s.context.aiResultId,null);
+});

@@ -46,8 +46,8 @@ function requestAPI(path, options) {
         });
 }
 
-async function transcribeAudio(file, useSample = false) {
-    const path = useSample ? '/transcribe?sample=true' : '/transcribe?filename=' + encodeURIComponent(file.name);
+async function transcribeAudio(file, useSample = false, meetingId = activeMeeting?.id) {
+    const path = (useSample ? '/transcribe?sample=true' : '/transcribe?filename=' + encodeURIComponent(file.name)) + '&meeting_id=' + encodeURIComponent(meetingId || '');
     const data = await requestAPI(path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream' },
@@ -80,6 +80,8 @@ var actionItems = [];
 var selectedGroup = 'open';
 var recapRecipients = [];
 var meetingItems = [];
+var transcriptionResultId = null;
+var historyRequest = 0;
 const el = id => document.getElementById(id);
 const emails = text => [...new Set(text.split(',').map(s => s.trim().toLowerCase()).filter(Boolean))];
 const jsonRequest = (path, method, data) => requestAPI(path, {method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
@@ -154,10 +156,11 @@ async function loadTasks() {
 }
 function clearLists() {
     sessionVersion++; workspaceVersion++; activeMeeting=null; busy=false; dirty=false; approvedNotes=null; actionItems=[];
-    clearDraft(); el('detailNotes').value=''; resetRecapRecipients([]);
+    transcriptionResultId=null; clearDraft(); el('detailNotes').value=''; resetRecapRecipients([]);
     el('meetingsBody').replaceChildren(); el('actionsBody').replaceChildren();
     el('decisionList').replaceChildren(); el('meetingActions').replaceChildren();
-    meetingItems=[];el('searchText').value='';message('searchStatus','');
+    ['manualDescription','manualAssignee','manualDue'].forEach(id=>el(id).value='');el('manualConfirmed').checked=false;message('manualStatus','');
+    meetingItems=[];el('searchText').value='';message('searchStatus','');clearHistorySearch();
     el('reminderList').replaceChildren();
     setBusy(false); showPage('meetings');
 }
@@ -174,10 +177,11 @@ async function createMeeting(event) {
 async function openMeeting(id) {
     if (!canLeave()) return;
     dirty=false; showPage('workspace'); const version=++workspaceVersion; activeMeeting=null; approvedNotes=null;
-    clearDraft(); el('detailNotes').value=''; el('notesApproved').checked=false; el('audioInput').value='';
+    transcriptionResultId=null; clearDraft(); el('detailNotes').value=''; el('notesApproved').checked=false; el('audioInput').value='';
     el('detailTitle').textContent='Loading meeting…'; el('detailInfo').textContent='';
     el('detailAgenda').textContent=''; resetRecapRecipients([]);
     el('decisionList').replaceChildren(); el('meetingActions').replaceChildren();
+    ['manualDescription','manualAssignee','manualDue'].forEach(id=>el(id).value='');el('manualConfirmed').checked=false;message('manualStatus','');
     ['workspaceStatus','notesMessage','aiStatus','broadcastStatus','transcribeStatus','decisionError'].forEach(id=>message(id,''));
     setBusy(true,'Loading…');
     try {
@@ -186,6 +190,7 @@ async function openMeeting(id) {
         el('detailInfo').textContent=meeting.meeting_date.slice(0,10)+' · '+(meeting.participants.map(p=>p.name).join(', ')||'No participants');
         el('detailAgenda').textContent=meeting.agenda||'No agenda added.'; el('detailNotes').value=meeting.notes||'';
         resetRecapRecipients(meeting.participants.map(p=>p.email));
+        transcriptionResultId=meeting.transcription_id||null;
         showDecisions(meeting.decisions); showMeetingActions();
         if(meeting.latest_draft) {
             aiResultId=meeting.latest_draft.id;
@@ -209,7 +214,7 @@ async function runTranscribe(useSample=false) {
     const version=workspaceVersion; setBusy(true,'Transcribing…'); message('transcribeStatus','Transcribing your recording. You can review it here when it is ready.');
     try {
         const data=await transcribeAudio(file,useSample); if(version!==workspaceVersion)return;
-        el('detailNotes').value=data.transcript; notesChanged();
+        el('detailNotes').value=data.transcript; notesChanged();transcriptionResultId=data.aiResultId||null;
         message('transcribeStatus','Transcript ready. Correct any mistakes below, then approve the notes.');
     } catch(e) { if(version===workspaceVersion)message('transcribeStatus',e.message,true); }
     finally { if(version===workspaceVersion)setBusy(false); }
@@ -220,7 +225,7 @@ async function saveNotes(approve=false) {
     if(approve&&(!text.trim()||!el('notesApproved').checked)) {message('notesMessage','Review the notes and check the approval box first.',true);return;}
     const version=workspaceVersion;setBusy(true,'Saving notes…');
     try {
-        await jsonRequest('/meetings/'+activeMeeting.id,'PUT',{notes:text}); if(version!==workspaceVersion)return;
+        await jsonRequest('/meetings/'+activeMeeting.id,'PUT',{notes:text,transcription_id:transcriptionResultId,approved:approve}); if(version!==workspaceVersion)return;
         activeMeeting.notes=text; dirty=false; approvedNotes=approve?text:null; syncProgress();
         message('notesMessage',approve?'Notes saved and approved. Continue with the summary below.':'Notes saved.');
         if(approve) {message('aiStatus','Ready to generate from these approved notes.');el('draftSection').scrollIntoView({behavior:'smooth',block:'start'});}
@@ -365,5 +370,39 @@ function showActionItems(){
 function showMeetingActions(){el('meetingActions').replaceChildren();if(!activeMeeting)return;for(const item of actionItems.filter(a=>a.meeting_id===activeMeeting.id)){const li=document.createElement('li');li.textContent=item.description+' · '+item.assignee+' · '+item.due_date.slice(0,10)+' · '+item.status.replace('_',' ');el('meetingActions').appendChild(li);}if(!el('meetingActions').children.length)el('meetingActions').textContent='No saved actions yet.';}
 function clearSearch(){el('searchText').value='';filterMeetings();}
 function searchHistory(event){event?.preventDefault();filterMeetings();}
+function clearHistorySearch() {
+    historyRequest++;el('historyQuery').value='';el('historyResults').replaceChildren();message('historyStatus','');
+}
+async function searchAllHistory(event) {
+    event.preventDefault();const q=el('historyQuery').value.trim();const request=++historyRequest,session=sessionVersion;
+    el('historyResults').replaceChildren();
+    if(!q){message('historyStatus','Enter text to search.',true);return;}
+    message('historyStatus','Searching meeting history...');
+    try {
+        const data=await requestAPI('/search?q='+encodeURIComponent(q));
+        if(request!==historyRequest||session!==sessionVersion)return;
+        let count=0;
+        for(const [key,label] of [['meetings','Meeting'],['decisions','Decision'],['action_items','Action']]) {
+            for(const item of data[key]||[]) {
+                const li=document.createElement('li');
+                link(li,label+': '+(item.title||item.description)+(item.meeting?' ? '+item.meeting:''),()=>openMeeting(item.meeting_id||item.id));
+                el('historyResults').appendChild(li);count++;
+            }
+        }
+        message('historyStatus',count?count+' result(s).':'No matching meetings, decisions, or action items.');
+    } catch(e){if(request===historyRequest&&session===sessionVersion)message('historyStatus',e.message,true);}
+}
+async function createManualAction(event) {
+    event.preventDefault();if(!activeMeeting||busy)return;
+    const description=el('manualDescription').value.trim(),email=el('manualAssignee').value.trim().toLowerCase(),due=el('manualDue').value;
+    if(!description||!email||!due||!el('manualConfirmed').checked){message('manualStatus','Complete and confirm all action fields.',true);return;}
+    const version=workspaceVersion;setBusy(true,'Saving action...');
+    try {
+        await jsonRequest('/action-items','POST',{meeting_id:activeMeeting.id,description,assignee_email:email,due_date:due});
+        if(version!==workspaceVersion)return;
+        event.target.reset();await loadTasks();message('manualStatus','Action saved.');
+    } catch(e){if(version===workspaceVersion)message('manualStatus',e.message,true);}
+    finally{if(version===workspaceVersion)setBusy(false);}
+}
 async function sendReminders(){message('reminderStatus','Queuing reminders…');el('reminderList').replaceChildren();try{const data=await requestAPI('/reminders/run',{method:'POST'});for(const r of data.reminders){const li=document.createElement('li');li.textContent=r.owner+': '+r.description+' (due '+r.due_date+')';el('reminderList').appendChild(li);}message('reminderStatus',data.sent?'Queued '+data.sent+' reminder(s) for subscribed owners.':'No tasks need a reminder.');}catch(e){message('reminderStatus',e.message,true);}}
 window.addEventListener?.('beforeunload', event=>{if(dirty||busy){event.preventDefault();event.returnValue='';}});

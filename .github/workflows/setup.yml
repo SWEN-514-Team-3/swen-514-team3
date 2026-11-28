@@ -84,6 +84,11 @@ jobs:
       - name: Build database setup package
         run: bash lambda/db_init/build.sh
 
+      - name: Adopt existing application log groups
+        if: inputs.action == 'apply'
+        working-directory: infrastructure
+        run: python3 ../scripts/adopt_log_groups.py
+
       - name: Terraform plan
         working-directory: infrastructure
         run: terraform plan -input=false -out=tfplan

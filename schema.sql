@@ -71,3 +71,6 @@ CREATE TABLE IF NOT EXISTS ai_results (
     review_status     TEXT NOT NULL DEFAULT 'unreviewed'
                       CHECK (review_status IN ('unreviewed', 'accepted', 'corrected', 'rejected'))
 );
+-- Additive migrations for environments created before transcription persistence.
+ALTER TABLE uploaded_files ADD COLUMN IF NOT EXISTS job_id TEXT UNIQUE;
+ALTER TABLE ai_results ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();

@@ -101,6 +101,7 @@ resource "aws_lambda_function" "api" {
   }
 
   depends_on = [
+    aws_cloudwatch_log_group.lambda,
     aws_iam_role_policy_attachment.lambda_logs,
     aws_iam_role_policy.lambda_db_secret,
     aws_iam_role_policy.lambda_bedrock,
@@ -138,12 +139,18 @@ resource "aws_lambda_function" "transcribe_api" {
   environment {
     variables = {
       S3_BUCKET_NAME = aws_s3_bucket.recordings_bucket.bucket
+      DB_HOST        = module.database.db_endpoint
+      DB_NAME        = module.database.db_name
+      DB_SECRET_ARN  = module.database.db_secret_arn
     }
   }
 
   depends_on = [
+    aws_cloudwatch_log_group.lambda,
     aws_iam_role_policy_attachment.lambda_logs,
     aws_iam_role_policy.lambda_transcribe,
+    aws_iam_role_policy.lambda_db_secret,
+    aws_vpc_endpoint.secretsmanager,
     aws_vpc_endpoint.transcribe,
     aws_vpc_endpoint.s3
   ]
@@ -273,7 +280,7 @@ resource "aws_iam_role_policy" "lambda_manage_reminders" {
 
 data "archive_file" "api_transcribe" {
   type        = "zip"
-  source_file = "${path.module}/../lambda/transcribe_handler.py"
+  source_dir  = "${path.module}/../build/api"
   output_path = "${path.module}/.terraform/transcribe-api-lambda.zip"
 }
 

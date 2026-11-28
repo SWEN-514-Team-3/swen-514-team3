@@ -155,7 +155,12 @@ def get_meeting(event):
         except (ValueError, TypeError):
             pass
         latest = {"id": str(row[0]), "summary": summary, "review_status": row[3]}
+    transcriptions = database().run(
+        "SELECT id FROM ai_results WHERE meeting_id = CAST(:id AS uuid) "
+        "AND service = 'transcribe' AND processing_status = 'succeeded' "
+        "ORDER BY created_at DESC LIMIT 1", id=meeting_id)
     return response(200, {
+        "transcription_id": str(transcriptions[0][0]) if transcriptions else None,
         "latest_draft": latest,
         "id": str(m[0]), "title": m[1], "meeting_date": m[2].isoformat(),
         "agenda": m[3] or "", "notes": m[4] or "", "status": m[5],
@@ -166,11 +171,31 @@ def get_meeting(event):
 
 
 def update_meeting(event):
-    # Lets the owner edit the meeting notes
     body = json.loads(event["body"])
-    rows = database().run(
-        "UPDATE meetings SET notes = :notes WHERE id = CAST(:id AS uuid) RETURNING id",
-        notes=body.get("notes"), id=event["pathParameters"]["id"])
+    notes = body.get("notes")
+    if not isinstance(notes, str):
+        return response(400, {"error": "Enter meeting notes."})
+    db = database()
+    db.run("BEGIN")
+    try:
+        transcription = body.get("transcription_id")
+        if transcription:
+            rows = db.run(
+                "UPDATE ai_results SET corrected_result = CAST(:result AS jsonb), review_status = :review "
+                "WHERE id = CAST(:id AS uuid) AND meeting_id = CAST(:meeting AS uuid) "
+                "AND service = 'transcribe' AND processing_status = 'succeeded' RETURNING id",
+                result=json.dumps({"transcript": notes}),
+                review="corrected" if body.get("approved") is True else "unreviewed",
+                id=transcription, meeting=event["pathParameters"]["id"])
+            if not rows:
+                db.run("ROLLBACK")
+                return response(400, {"error": "The transcription does not belong to this meeting or is not complete."})
+        rows = db.run("UPDATE meetings SET notes = :notes WHERE id = CAST(:id AS uuid) RETURNING id",
+                      notes=notes, id=event["pathParameters"]["id"])
+        db.run("COMMIT")
+    except Exception:
+        db.run("ROLLBACK")
+        raise
     if not rows:
         return response(404, {"error": "Meeting not found."})
     return response(200, {"id": str(rows[0][0])})
@@ -246,18 +271,18 @@ def search_history(event):
         return response(400, {"error": "Enter a word to search for."})
     db = database()
     meetings = db.run(
-        "SELECT id, title FROM meetings WHERE search_vector @@ plainto_tsquery('english', :q) "
+        "SELECT id, title FROM meetings WHERE strpos(lower(title || ' ' || coalesce(agenda, '') || ' ' || coalesce(notes, '')), lower(:q)) > 0 "
         "ORDER BY meeting_date DESC", q=q)
     decisions = db.run(
-        "SELECT d.description, m.title FROM decisions d JOIN meetings m ON m.id = d.meeting_id "
-        "WHERE d.search_vector @@ plainto_tsquery('english', :q)", q=q)
+        "SELECT d.description, m.title, m.id FROM decisions d JOIN meetings m ON m.id = d.meeting_id "
+        "WHERE strpos(lower(d.description), lower(:q)) > 0", q=q)
     items = db.run(
-        "SELECT a.description, m.title, a.status FROM action_items a JOIN meetings m ON m.id = a.meeting_id "
-        "WHERE a.search_vector @@ plainto_tsquery('english', :q)", q=q)
+        "SELECT a.description, m.title, a.status, m.id FROM action_items a JOIN meetings m ON m.id = a.meeting_id "
+        "WHERE strpos(lower(a.description), lower(:q)) > 0", q=q)
     return response(200, {
         "meetings": [{"id": str(r[0]), "title": r[1]} for r in meetings],
-        "decisions": [{"description": r[0], "meeting": r[1]} for r in decisions],
-        "action_items": [{"description": r[0], "meeting": r[1], "status": r[2]} for r in items],
+        "decisions": [{"description": r[0], "meeting": r[1], "meeting_id": str(r[2])} for r in decisions],
+        "action_items": [{"description": r[0], "meeting": r[1], "status": r[2], "meeting_id": str(r[3])} for r in items],
     })
 
 

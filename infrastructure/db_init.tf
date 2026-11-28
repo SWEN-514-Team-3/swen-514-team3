@@ -32,7 +32,7 @@ resource "aws_lambda_function" "db_init" {
     }
   }
 
-  depends_on = [aws_iam_role_policy_attachment.lambda_logs]
+  depends_on = [aws_cloudwatch_log_group.lambda, aws_iam_role_policy_attachment.lambda_logs]
 }
 
 output "db_init_function_name" {
