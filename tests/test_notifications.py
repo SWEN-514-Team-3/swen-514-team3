@@ -31,6 +31,23 @@ class NotificationTests(unittest.TestCase):
         detail = json.loads(self.events.put_events.call_args.kwargs['Entries'][0]['Detail'])
         self.assertEqual(detail['recipients'],['alice@example.com'])
 
+    def test_confirmed_subscription_is_reused_across_pages(self):
+        self.sns.get_paginator.return_value.paginate.return_value = [
+            {'Subscriptions': []},
+            {'Subscriptions': [{'SubscriptionArn': 'arn:confirmed', 'Endpoint': 'Alice@example.com', 'Protocol': 'email'}]}]
+        self.sns.get_subscription_attributes.return_value = {'Attributes': {
+            'FilterPolicy': json.dumps({'recipient': ['alice@example.com']})}}
+        self.assertEqual(self.call()['statusCode'], 202)
+        self.sns.subscribe.assert_not_called()
+        self.events.put_events.assert_called_once()
+
+    def test_pending_subscription_is_not_requested_again(self):
+        self.sns.get_paginator.return_value.paginate.return_value = [{'Subscriptions': [
+            {'SubscriptionArn': 'PendingConfirmation', 'Endpoint': 'alice@example.com', 'Protocol': 'email'}]}]
+        self.assertEqual(json.loads(self.call()['body'])['status'], 'confirmation_required')
+        self.sns.subscribe.assert_not_called()
+        self.events.put_events.assert_not_called()
+
     def test_invalid_body_and_recipient_list(self):
         for body in [[], {'summary':'x','recipients':'a@example.com'}, {'summary':'x','recipients':['bad']}]:
             self.assertEqual(self.call(body)['statusCode'],400)

@@ -280,10 +280,14 @@ def recipient_attributes(emails):
 def check_notification_filters(sns, topic):
     # Fail closed on legacy subscriptions: otherwise an unfiltered subscriber
     # would receive every message, regardless of the recipient attributes.
+    subscriptions = {}
     for page in sns.get_paginator("list_subscriptions_by_topic").paginate(TopicArn=topic):
         for subscription in page["Subscriptions"]:
             arn = subscription["SubscriptionArn"]
+            email = subscription["Endpoint"].strip().lower()
             if arn == "PendingConfirmation":
+                if subscription["Protocol"] == "email":
+                    subscriptions.setdefault(email, arn)
                 continue
             attrs = sns.get_subscription_attributes(SubscriptionArn=arn)["Attributes"]
             expected = {"recipient": [subscription["Endpoint"].strip().lower()]}
@@ -291,6 +295,8 @@ def check_notification_filters(sns, topic):
                     json.loads(attrs.get("FilterPolicy", "{}")) != expected or
                     attrs.get("FilterPolicyScope", "MessageAttributes") != "MessageAttributes"):
                 raise ValueError("Notification subscriptions need recipient filters before messages can be sent.")
+            subscriptions[email] = arn
+    return subscriptions
 
 
 def handle_broadcast(event, context):
@@ -318,9 +324,14 @@ def handle_broadcast(event, context):
     sns = boto3.client("sns")
     topic = os.environ["REMINDER_SNS_TOPIC_ARN"]
     try:
-        check_notification_filters(sns, topic)
+        subscriptions = check_notification_filters(sns, topic)
         pending = []
         for email in recipients:
+            existing = subscriptions.get(email)
+            if existing:
+                if not existing.startswith("arn:"):
+                    pending.append(email)
+                continue
             subscription = sns.subscribe(
                 TopicArn=topic, Protocol="email", Endpoint=email,
                 Attributes={"FilterPolicy": json.dumps({"recipient": [email]}),
