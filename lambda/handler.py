@@ -377,20 +377,29 @@ def handle_broadcast(event, context):
             )
             if not subscription["SubscriptionArn"].startswith("arn:"):
                 pending.append(email)
-        if pending:
+        confirmed = [email for email in recipients if email not in pending]
+        confirmation_message = (
+            "Awaiting subscription confirmation: " + ", ".join(pending) +
+            ". After confirmation, allow 15 minutes for new recipient filters to activate, "
+            "then send again to those addresses only to avoid duplicate recaps."
+        ) if pending else ""
+        if not confirmed:
             return response(200, {"status": "confirmation_required",
-                "message": "Recipients must confirm their subscription emails before you send again. Allow 15 minutes for new recipient filters to activate.",
+                "message": "No recap queued. " + confirmation_message,
+                "queuedRecipients": [],
                 "pendingRecipients": pending})
         result = boto3.client("events").put_events(Entries=[{
             "Source": os.environ["RECAP_EVENT_SOURCE"],
             "DetailType": "GeneratedMeetingRecap",
             "Detail": json.dumps({"subject": f"Meeting Recap: {meeting_name}"[:99],
                                   "message": f"Meeting: {meeting_name}\n\nSUMMARY:\n{summary}",
-                                  "recipients": recipients}),
+                                  "recipients": confirmed}),
         }])
         if result.get("FailedEntryCount", 0):
             return response(502, {"error": "Could not queue the recap. Please try again."})
-        return response(202, {"status": "queued", "message": "Recap queued for confirmed recipients.",
+        return response(202, {"status": "queued", "message":
+                              "Recap queued for: " + ", ".join(confirmed) + ". " + confirmation_message,
+                              "queuedRecipients": confirmed, "pendingRecipients": pending,
                               "eventId": result["Entries"][0]["EventId"]})
     except ValueError as error:
         return response(503, {"error": str(error)})

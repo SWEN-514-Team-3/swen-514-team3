@@ -53,6 +53,25 @@ class NotificationTests(unittest.TestCase):
             self.assertEqual(self.call(body)['statusCode'],400)
         self.events.put_events.assert_not_called()
 
+    def test_mixed_recipients_queue_only_confirmed_addresses(self):
+        self.sns.get_paginator.return_value.paginate.return_value = [{'Subscriptions': [
+            {'SubscriptionArn': 'arn:confirmed', 'Endpoint': 'alice@example.com', 'Protocol': 'email'},
+            {'SubscriptionArn': 'PendingConfirmation', 'Endpoint': 'pending@example.com', 'Protocol': 'email'}]}]
+        self.sns.get_subscription_attributes.return_value = {'Attributes': {
+            'FilterPolicy': json.dumps({'recipient': ['alice@example.com']})}}
+        self.sns.subscribe.return_value = {'SubscriptionArn': 'PendingConfirmation'}
+        result = self.call({'summary': 'Summary', 'recipients': [
+            'Alice@example.com', 'alice@example.com', 'pending@example.com', 'new@example.com']})
+        self.assertEqual(result['statusCode'], 202)
+        body = json.loads(result['body'])
+        self.assertEqual(body['queuedRecipients'], ['alice@example.com'])
+        self.assertEqual(body['pendingRecipients'], ['new@example.com', 'pending@example.com'])
+        self.assertIn('Awaiting subscription confirmation', body['message'])
+        detail = json.loads(self.events.put_events.call_args.kwargs['Entries'][0]['Detail'])
+        self.assertEqual(detail['recipients'], ['alice@example.com'])
+        self.sns.subscribe.assert_called_once()
+        self.assertEqual(self.sns.subscribe.call_args.kwargs['Endpoint'], 'new@example.com')
+
     def test_confirmation_does_not_claim_delivery(self):
         self.sns.subscribe.return_value={'SubscriptionArn':'pending confirmation'}
         result=self.call()
