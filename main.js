@@ -78,6 +78,7 @@ var reviewedSummary = null;
 var proposedActions = [];
 var actionItems = [];
 var selectedGroup = 'open';
+var recapRecipients = [];
 const el = id => document.getElementById(id);
 const emails = text => [...new Set(text.split(',').map(s => s.trim().toLowerCase()).filter(Boolean))];
 const jsonRequest = (path, method, data) => requestAPI(path, {method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
@@ -144,7 +145,7 @@ async function loadTasks() {
 }
 function clearLists() {
     sessionVersion++; workspaceVersion++; activeMeeting=null; busy=false; dirty=false; approvedNotes=null; actionItems=[];
-    clearDraft(); el('detailNotes').value=''; el('recipients').value='';
+    clearDraft(); el('detailNotes').value=''; resetRecapRecipients([]);
     el('meetingsBody').replaceChildren(); el('actionsBody').replaceChildren();
     el('decisionList').replaceChildren(); el('meetingActions').replaceChildren();
     el('searchResults').replaceChildren(); el('reminderList').replaceChildren();
@@ -165,7 +166,7 @@ async function openMeeting(id) {
     dirty=false; showPage('workspace'); const version=++workspaceVersion; activeMeeting=null; approvedNotes=null;
     clearDraft(); el('detailNotes').value=''; el('notesApproved').checked=false; el('audioInput').value='';
     el('detailTitle').textContent='Loading meeting…'; el('detailInfo').textContent='';
-    el('detailAgenda').textContent=''; el('recipients').value='';
+    el('detailAgenda').textContent=''; resetRecapRecipients([]);
     el('decisionList').replaceChildren(); el('meetingActions').replaceChildren();
     ['workspaceStatus','notesMessage','aiStatus','broadcastStatus','transcribeStatus','decisionError'].forEach(id=>message(id,''));
     setBusy(true,'Loading…');
@@ -174,7 +175,7 @@ async function openMeeting(id) {
         activeMeeting=meeting; el('detailTitle').textContent=meeting.title;
         el('detailInfo').textContent=meeting.meeting_date.slice(0,10)+' · '+(meeting.participants.map(p=>p.name).join(', ')||'No participants');
         el('detailAgenda').textContent=meeting.agenda||'No agenda added.'; el('detailNotes').value=meeting.notes||'';
-        el('recipients').value=meeting.participants.map(p=>p.email).join(', ');
+        resetRecapRecipients(meeting.participants.map(p=>p.email));
         showDecisions(meeting.decisions); showMeetingActions();
         if(meeting.latest_draft) {
             aiResultId=meeting.latest_draft.id;
@@ -276,11 +277,50 @@ async function reviewAI() {
     } catch(e) {if(version===workspaceVersion)message('aiStatus',e.message,true);}
     finally {if(version===workspaceVersion)setBusy(false);}
 }
+function resetRecapRecipients(addresses) {
+    recapRecipients = [...new Set(addresses.map(email=>email.trim().toLowerCase()).filter(Boolean))]
+        .map(email=>({email,selected:true}));
+    el('newRecipientEmail').value='';
+    message('recipientStatus','');
+    renderRecapRecipients();
+}
+function renderRecapRecipients() {
+    const list=el('recipientList');
+    list.replaceChildren();
+    if(!recapRecipients.length) {
+        const empty=document.createElement('p');
+        empty.className='muted';empty.textContent='No participants yet. Add a recipient below.';
+        list.appendChild(empty);
+    }
+    for(const recipient of recapRecipients) {
+        const label=document.createElement('label');label.className='check';
+        label.style='display:flex;align-items:center;overflow-wrap:anywhere';
+        const checkbox=document.createElement('input');
+        checkbox.type='checkbox';checkbox.checked=recipient.selected;
+        checkbox.onchange=()=>{recipient.selected=checkbox.checked;};
+        label.appendChild(checkbox);
+        label.appendChild(document.createTextNode(recipient.email));
+        list.appendChild(label);
+    }
+}
+function addRecapRecipient(event) {
+    event.preventDefault();
+    if(!activeMeeting||busy)return;
+    const email=el('newRecipientEmail').value.trim().toLowerCase();
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        message('recipientStatus','Enter a valid email address.',true);return;
+    }
+    const existing=recapRecipients.find(recipient=>recipient.email===email);
+    if(existing)existing.selected=true;
+    else recapRecipients.push({email,selected:true});
+    renderRecapRecipients();el('newRecipientEmail').value='';
+    message('recipientStatus',existing?'Email already listed; selected for this recap.':'Recipient added and selected.');
+}
 async function sendRecap() {
     if(!activeMeeting||busy)return;
     if(!reviewedSummary||reviewedSummary!==el('aiResult').value) {message('broadcastStatus','Save a reviewed recap before sharing.',true);return;}
-    const recipients=emails(el('recipients').value);
-    if(!recipients.length) {message('broadcastStatus','Enter at least one recipient email.',true);return;}
+    const recipients=recapRecipients.filter(recipient=>recipient.selected).map(recipient=>recipient.email);
+    if(!recipients.length) {message('broadcastStatus','Select at least one recipient.',true);return;}
     const version=workspaceVersion;setBusy(true,'Queuing recap…');
     try {
         const result=await jsonRequest('/broadcast','POST',{meetingName:activeMeeting.title,summary:reviewedSummary,recipients});

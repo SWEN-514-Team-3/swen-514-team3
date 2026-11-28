@@ -1,4 +1,4 @@
-﻿const {test}=require('node:test');
+const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const fs=require('node:fs');
@@ -24,7 +24,7 @@ test('review requires resolving actions and sharing requires saved review',async
  const s=setup();s.context.aiResultId='draft';s.get('aiResult').value='Summary';s.get('summaryApproved').checked=true;s.context.proposedActions=[{state:'draft'}];
  await s.context.reviewAI();await s.context.sendRecap();assert.equal(s.calls.length,0);
  s.context.proposedActions[0].state='dismissed';await s.context.reviewAI();assert.equal(s.calls[0].path,'/ai-results/draft');
- s.get('recipients').value='alex@example.com';await s.context.sendRecap();assert.equal(s.calls[1].body.summary,'Summary');
+ s.context.resetRecapRecipients(['alex@example.com']);await s.context.sendRecap();assert.equal(s.calls[1].body.summary,'Summary');
  s.context.draftChanged();await s.context.sendRecap();assert.equal(s.calls.length,2);
 });
 test('generation errors are readable and unlock controls',async()=>{
@@ -33,4 +33,26 @@ test('generation errors are readable and unlock controls',async()=>{
 });
 test('signout during transcription prevents stale text returning',async()=>{
  const s=setup();let resolve;s.context.transcribeAudio=()=>new Promise(r=>resolve=r);const pending=s.context.runTranscribe(true);s.context.clearLists();resolve({transcript:'private text'});await pending;assert.equal(s.get('detailNotes').value,'');
+});
+
+test('recipient checklist defaults selected and sends only checked addresses',async()=>{
+ const s=setup();s.context.resetRecapRecipients(['Alice@example.com','bob@example.com','alice@example.com']);
+ assert.equal(s.context.recapRecipients.length,2);
+ const rows=s.get('recipientList').children;
+ assert.equal(rows[0].children[0].checked,true);assert.equal(rows[1].children[0].checked,true);
+ rows[1].children[0].checked=false;rows[1].children[0].onchange();
+ s.context.reviewedSummary='Summary';s.get('aiResult').value='Summary';await s.context.sendRecap();
+ assert.deepEqual(Array.from(s.calls[0].body.recipients),['alice@example.com']);
+ rows[0].children[0].checked=false;rows[0].children[0].onchange();await s.context.sendRecap();
+ assert.equal(s.calls.length,1);assert.match(s.get('broadcastStatus').textContent,/Select at least one/);
+});
+test('adding recipients validates and deduplicates, reset removes prior meeting recipients',()=>{
+ const s=setup();const event={preventDefault(){}};
+ s.context.resetRecapRecipients(['alice@example.com']);
+ s.get('newRecipientEmail').value='bad';s.context.addRecapRecipient(event);assert.equal(s.context.recapRecipients.length,1);
+ s.get('newRecipientEmail').value=' Bob@example.com ';s.context.addRecapRecipient(event);
+ assert.equal(s.context.recapRecipients[1].email,'bob@example.com');assert.equal(s.context.recapRecipients[1].selected,true);
+ s.get('newRecipientEmail').value='BOB@example.com';s.context.addRecapRecipient(event);assert.equal(s.context.recapRecipients.length,2);
+ s.context.resetRecapRecipients(['next@example.com']);assert.equal(s.context.recapRecipients.length,1);
+ s.context.clearLists();assert.equal(s.context.recapRecipients.length,0);
 });
