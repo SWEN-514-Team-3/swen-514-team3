@@ -1,3 +1,8 @@
+output "recordings_bucket_name" {
+  description = "S3 bucket storing meeting recordings and transcripts."
+  value       = aws_s3_bucket.recordings_bucket.bucket
+}
+
 output "frontend_bucket_name" {
   description = "S3 bucket hosting the frontend."
   value       = module.frontend.bucket_name
@@ -40,3 +45,7 @@ output "cognito_pool_id" { value = module.authentication.pool_id }
 output "cognito_client_id" { value = module.authentication.client_id }
 
 output "cognito_domain" { value = module.authentication.domain }
+
+output "reminder_sns_topic_arn" {
+  value = module.notifications.reminder_sns_topic_arn
+}

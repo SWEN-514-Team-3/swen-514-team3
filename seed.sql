@@ -105,11 +105,11 @@ ON CONFLICT (id) DO NOTHING;
 
 -- Uploaded file: synthetic recording for Transcribe.
 -- Upload the matching audio file to S3 at this key in the Setup workflow:
---   seed/sprint-planning.mp3
+--   samples/Recording.m4a
 INSERT INTO uploaded_files (id, meeting_id, s3_key) VALUES
   ('40000000-0000-0000-0000-000000000001',
    '10000000-0000-0000-0000-000000000001',
-   'seed/sprint-planning.mp3')
+   'samples/Recording.m4a')
 ON CONFLICT (id) DO NOTHING;
 
 -- AI results
@@ -148,3 +148,6 @@ VALUES
    'succeeded',
    'unreviewed')
 ON CONFLICT (id) DO NOTHING;
+-- Repair the previous sample path on existing deployments as well.
+UPDATE uploaded_files SET s3_key = 'samples/Recording.m4a'
+WHERE id = '40000000-0000-0000-0000-000000000001';

@@ -1,7 +1,8 @@
 # bucket for temporary file use
-# resource "aws_s3_bucket" "recordings_bucket" {
-#   bucket        = "audio-drop-bucket"
-#   force_destroy = true
+resource "aws_s3_bucket" "recordings_bucket" {
+  bucket        = var.recordings_bucket_name
+  bucket_prefix = var.recordings_bucket_name == null ? "${var.project_name}-recordings-" : null
+  force_destroy = true
 
 #   tags = {
 #     Name        = "MyBucket"
@@ -25,11 +26,13 @@ variable "recordings_bucket_prefix" {
   }
 }
 
-# updated bucket
-resource "aws_s3_bucket" "recordings_bucket" {
-  bucket        = var.recordings_bucket_name
-  bucket_prefix = var.recordings_bucket_name == null ? var.recordings_bucket_prefix : null
-  force_destroy = true
+# Included primary-AI sample, deployed automatically by Setup.
+resource "aws_s3_object" "sample_recording" {
+  bucket       = aws_s3_bucket.recordings_bucket.id
+  key          = "samples/Recording.m4a"
+  source       = "${path.root}/../Recording.m4a"
+  etag         = filemd5("${path.root}/../Recording.m4a")
+  content_type = "audio/mp4"
 }
 
 # folder recordings get dropped into
@@ -130,6 +133,15 @@ resource "aws_iam_role_policy" "lambda_transcribe" {
 resource "aws_apigatewayv2_route" "transcribe" {
   api_id               = aws_apigatewayv2_api.http.id
   route_key            = "POST /transcribe"
+  target               = "integrations/${aws_apigatewayv2_integration.transcribe_lambda.id}"
+  authorization_type   = "JWT"
+  authorizer_id        = aws_apigatewayv2_authorizer.cognito.id
+  authorization_scopes = ["openid"]
+}
+
+resource "aws_apigatewayv2_route" "transcribe_status" {
+  api_id               = aws_apigatewayv2_api.http.id
+  route_key            = "GET /transcribe/{jobId}"
   target               = "integrations/${aws_apigatewayv2_integration.transcribe_lambda.id}"
   authorization_type   = "JWT"
   authorizer_id        = aws_apigatewayv2_authorizer.cognito.id

@@ -40,6 +40,19 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(kwargs["modelId"], "amazon.nova-micro-v1:0")
         self.assertEqual(kwargs["inferenceConfig"]["maxTokens"], 800)
 
+    def test_workspace_returns_editable_structured_draft(self):
+        draft = {"summary": "Login reviewed.", "actions": [{"description": "Test logout", "assignee_email": "", "due_date": ""}]}
+        self.client.converse.return_value["output"]["message"]["content"] = [{"text": json.dumps(draft)}]
+        status, body = self.call({"text": "Test logout", "approved": True, "workspace": True})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["actions"], draft["actions"])
+        self.assertEqual(body["summary"], draft["summary"])
+
+    def test_workspace_rejects_unstructured_output(self):
+        status, body = self.call({"text": "Test logout", "approved": True, "workspace": True})
+        self.assertEqual(status, 502)
+        self.assertIn("unreadable", body["error"])
+
     def test_authentication_required_before_model_call(self):
         self.assertEqual(self.call(authenticated=False)[0], 401)
         self.client.converse.assert_not_called()

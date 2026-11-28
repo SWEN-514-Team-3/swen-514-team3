@@ -16,7 +16,7 @@ python3 -m pip install --quiet --no-compile --target "$OUT" pg8000
 API_OUT="$ROOT/build/api"
 rm -rf "$API_OUT"
 cp -r "$OUT" "$API_OUT"
-cp "$ROOT/lambda/handler.py" "$API_OUT/"
+cp "$ROOT/lambda/handler.py" "$ROOT/lambda/transcribe_handler.py" "$API_OUT/"
 
 cp "$ROOT/lambda/db_init/handler.py" "$ROOT/schema.sql" "$ROOT/seed.sql" "$OUT/"
 echo "Built $OUT and $API_OUT"

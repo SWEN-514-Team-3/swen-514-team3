@@ -29,6 +29,7 @@ jobs:
     environment: ${{ inputs.environment }}
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
+      PROJECT_NAME: ${{ vars.PROJECT_NAME }}
       TF_VAR_aws_region: ${{ vars.AWS_REGION }}
       TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
       TF_STATE_KEY: ${{ secrets.TF_STATE_KEY }}
@@ -44,6 +45,9 @@ jobs:
           test -n "$AWS_REGION" || { echo 'Missing AWS_REGION variable'; exit 1; }
           test -n "$TF_STATE_BUCKET" || { echo 'Missing TF_STATE_BUCKET variable'; exit 1; }
           test -n "$TF_STATE_KEY" || { echo 'Missing TF_STATE_KEY environment secret'; exit 1; }
+          if [ -n "$PROJECT_NAME" ]; then
+            printf 'TF_VAR_project_name=%s\n' "$PROJECT_NAME" >> "$GITHUB_ENV"
+          fi
           if [ -n "$LAMBDA_PERMISSIONS_BOUNDARY_ARN" ]; then
             printf 'TF_VAR_lambda_permissions_boundary_arn=%s\n' "$LAMBDA_PERMISSIONS_BOUNDARY_ARN" >> "$GITHUB_ENV"
           fi
@@ -80,6 +84,11 @@ jobs:
       - name: Build database setup package
         run: bash lambda/db_init/build.sh
 
+      - name: Adopt existing application log groups
+        if: inputs.action == 'apply'
+        working-directory: infrastructure
+        run: python3 ../scripts/adopt_log_groups.py
+
       - name: Terraform plan
         working-directory: infrastructure
         run: terraform plan -input=false -out=tfplan
@@ -93,6 +102,27 @@ jobs:
         if: inputs.action == 'apply'
         working-directory: infrastructure
         run: terraform output
+
+      - name: Migrate existing email recipient filters
+        if: inputs.action == 'apply'
+        working-directory: infrastructure
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOPIC_ARN="$(terraform output -raw reminder_sns_topic_arn)"
+          aws sns list-subscriptions-by-topic --topic-arn "$TOPIC_ARN" > "$RUNNER_TEMP/subscriptions.json"
+          while IFS= read -r subscription; do
+            ARN=$(jq -r '.SubscriptionArn' <<< "$subscription")
+            EMAIL=$(jq -r '.Endpoint | ascii_downcase' <<< "$subscription")
+            POLICY=$(jq -cn --arg email "$EMAIL" '{recipient: [$email]}')
+            CURRENT=$(aws sns get-subscription-attributes --subscription-arn "$ARN")
+            if ! jq -e --argjson expected "$POLICY" '((.Attributes.FilterPolicy // "{}") | fromjson) == $expected' <<< "$CURRENT" >/dev/null ||
+               ! jq -e '(.Attributes.FilterPolicyScope // "MessageAttributes") == "MessageAttributes"' <<< "$CURRENT" >/dev/null; then
+              aws sns set-subscription-attributes --subscription-arn "$ARN" --attribute-name FilterPolicy --attribute-value "$POLICY"
+              aws sns set-subscription-attributes --subscription-arn "$ARN" --attribute-name FilterPolicyScope --attribute-value MessageAttributes
+              echo 'Recipient filters updated. Allow 15 minutes before testing notification delivery.'
+            fi
+          done < <(jq -c '.Subscriptions[] | select(.Protocol == "email" and (.SubscriptionArn | startswith("arn:")))' "$RUNNER_TEMP/subscriptions.json")
 
       # The database is private, so seed it through the db-init Lambda (it runs
       # inside the VPC). The login is read here and passed in the invoke call.
