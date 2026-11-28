@@ -56,3 +56,18 @@ test('adding recipients validates and deduplicates, reset removes prior meeting 
  s.context.resetRecapRecipients(['next@example.com']);assert.equal(s.context.recapRecipients.length,1);
  s.context.clearLists();assert.equal(s.context.recapRecipients.length,0);
 });
+
+test('meeting search filters locally by title or date and clear restores all rows',()=>{
+ const s=setup();s.context.showMeetings([
+  {id:'one',title:'Demo Preparation',meeting_date:'2026-11-28'},
+  {id:'two',title:'Weekly sync',meeting_date:'2026-12-04'}]);
+ assert.equal(s.get('meetingsBody').children.length,2);
+ s.get('searchText').value='  DEMO  ';s.context.searchHistory();
+ assert.equal(s.get('meetingsBody').children.length,1);
+ assert.equal(s.get('meetingsBody').children[0].children[0].children[0].textContent,'Demo Preparation');
+ s.get('searchText').value='2026-12';s.context.searchHistory();assert.equal(s.get('meetingsBody').children.length,1);
+ s.get('searchText').value='no match';s.context.searchHistory();assert.equal(s.get('meetingsBody').children.length,0);
+ assert.match(s.get('searchStatus').textContent,/No matching meetings/);
+ s.context.clearSearch();assert.equal(s.get('meetingsBody').children.length,2);assert.equal(s.calls.length,0);
+ s.context.clearLists();s.context.searchHistory();assert.equal(s.get('meetingsBody').children.length,0);
+});

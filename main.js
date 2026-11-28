@@ -79,6 +79,7 @@ var proposedActions = [];
 var actionItems = [];
 var selectedGroup = 'open';
 var recapRecipients = [];
+var meetingItems = [];
 const el = id => document.getElementById(id);
 const emails = text => [...new Set(text.split(',').map(s => s.trim().toLowerCase()).filter(Boolean))];
 const jsonRequest = (path, method, data) => requestAPI(path, {method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
@@ -123,13 +124,21 @@ function toggleCreate() { el('createPanel').hidden = !el('createPanel').hidden; 
 function cell(row, text) { const td=document.createElement('td'); td.textContent=text; row.appendChild(td); return td; }
 function link(parent, text, fn) { const b=document.createElement('button'); b.className='link'; b.textContent=text; b.onclick=fn; parent.appendChild(b); }
 function showMeetings(meetings) {
+    meetingItems = meetings;
+    filterMeetings();
+}
+function filterMeetings() {
+    const query=el('searchText').value.trim().toLowerCase();
+    const meetings=meetingItems.filter(meeting=>
+        (meeting.title+' '+meeting.meeting_date.slice(0,10)).toLowerCase().includes(query));
     el('meetingsBody').replaceChildren();
     for (const meeting of meetings) {
         const row=document.createElement('tr'); link(cell(row,''),meeting.title,()=>openMeeting(meeting.id));
         cell(row,meeting.meeting_date.slice(0,10)); link(cell(row,''),'Open workspace',()=>openMeeting(meeting.id));
         el('meetingsBody').appendChild(row);
     }
-    message('meetingsStatus', meetings.length ? '' : 'No meetings yet. Create your first meeting to get started.');
+    message('meetingsStatus', meetingItems.length ? '' : 'No meetings yet. Create your first meeting to get started.');
+    message('searchStatus', query ? (meetings.length ? meetings.length+' matching meeting(s).' : 'No matching meetings. Try another title or date.') : '');
 }
 async function loadLists() {
     const session = sessionVersion;
@@ -148,7 +157,8 @@ function clearLists() {
     clearDraft(); el('detailNotes').value=''; resetRecapRecipients([]);
     el('meetingsBody').replaceChildren(); el('actionsBody').replaceChildren();
     el('decisionList').replaceChildren(); el('meetingActions').replaceChildren();
-    el('searchResults').replaceChildren(); el('reminderList').replaceChildren();
+    meetingItems=[];el('searchText').value='';message('searchStatus','');
+    el('reminderList').replaceChildren();
     setBusy(false); showPage('meetings');
 }
 window.onSignedIn=loadLists;
@@ -353,7 +363,7 @@ function showActionItems(){
     }message('actionsStatus',count?'':'No '+selectedGroup+' tasks in this view.');
 }
 function showMeetingActions(){el('meetingActions').replaceChildren();if(!activeMeeting)return;for(const item of actionItems.filter(a=>a.meeting_id===activeMeeting.id)){const li=document.createElement('li');li.textContent=item.description+' · '+item.assignee+' · '+item.due_date.slice(0,10)+' · '+item.status.replace('_',' ');el('meetingActions').appendChild(li);}if(!el('meetingActions').children.length)el('meetingActions').textContent='No saved actions yet.';}
-function clearSearch(){el('searchText').value='';el('searchResults').replaceChildren();message('searchStatus','');}
-async function searchHistory(event){event.preventDefault();const q=el('searchText').value.trim();if(!q){clearSearch();return;}message('searchStatus','Searching…');el('searchResults').replaceChildren();try{const data=await requestAPI('/search?q='+encodeURIComponent(q));for(const m of data.meetings){const li=document.createElement('li');link(li,m.title,()=>openMeeting(m.id));el('searchResults').appendChild(li);}for(const d of [...data.decisions,...data.action_items]){const li=document.createElement('li');li.textContent=d.description+' — '+d.meeting;el('searchResults').appendChild(li);}message('searchStatus',el('searchResults').children.length?'':'No matches. Try another word.');}catch(e){message('searchStatus',e.message,true);}}
+function clearSearch(){el('searchText').value='';filterMeetings();}
+function searchHistory(event){event?.preventDefault();filterMeetings();}
 async function sendReminders(){message('reminderStatus','Queuing reminders…');el('reminderList').replaceChildren();try{const data=await requestAPI('/reminders/run',{method:'POST'});for(const r of data.reminders){const li=document.createElement('li');li.textContent=r.owner+': '+r.description+' (due '+r.due_date+')';el('reminderList').appendChild(li);}message('reminderStatus',data.sent?'Queued '+data.sent+' reminder(s) for subscribed owners.':'No tasks need a reminder.');}catch(e){message('reminderStatus',e.message,true);}}
 window.addEventListener?.('beforeunload', event=>{if(dirty||busy){event.preventDefault();event.returnValue='';}});

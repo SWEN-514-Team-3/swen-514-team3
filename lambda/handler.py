@@ -379,9 +379,7 @@ def handle_broadcast(event, context):
                 pending.append(email)
         confirmed = [email for email in recipients if email not in pending]
         confirmation_message = (
-            "Awaiting subscription confirmation: " + ", ".join(pending) +
-            ". After confirmation, allow 15 minutes for new recipient filters to activate, "
-            "then send again to those addresses only to avoid duplicate recaps."
+            "Awaiting subscription confirmation: " + ", ".join(pending) + "."
         ) if pending else ""
         if not confirmed:
             return response(200, {"status": "confirmation_required",
@@ -398,7 +396,7 @@ def handle_broadcast(event, context):
         if result.get("FailedEntryCount", 0):
             return response(502, {"error": "Could not queue the recap. Please try again."})
         return response(202, {"status": "queued", "message":
-                              "Recap queued for: " + ", ".join(confirmed) + ". " + confirmation_message,
+                              "Recap queued for: " + ", ".join(confirmed) + ".\n" + confirmation_message,
                               "queuedRecipients": confirmed, "pendingRecipients": pending,
                               "eventId": result["Entries"][0]["EventId"]})
     except ValueError as error:
